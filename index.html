@@ -804,7 +804,11 @@ $('copyCsv').addEventListener('click',()=>copy('timestamp,heart_rate_bpm,spo2_pc
 $('copyFw').addEventListener('click',()=>copy($('fw').textContent,'fwMsg'));
 $('copySum').addEventListener('click',()=>copy(summaryText(),'sumMsg'));
 
-loadCfg();initCharts();updLinks();start();
+loadCfg();
+/* Shareable link: ?channel=ID (&key=READKEY for a private channel) opens straight into ThingSpeak mode */
+try{const q=new URLSearchParams(location.search),ch=q.get('channel');
+  if(ch&&/^\d+$/.test(ch)){$('tsChan').value=ch;if(q.get('key'))$('tsRead').value=q.get('key');if(q.get('every'))$('every').value=q.get('every');if(q.get('patient'))$('pname').value=q.get('patient');$('srcTs').checked=true}}catch(e){}
+initCharts();updLinks();start();
 }
 </script>
 </body>
