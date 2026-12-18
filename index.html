@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote patient monitoring</title>
+<meta name="claude:search" content="A remote patient monitoring dashboard that logs and charts heart rate, SpO2 and body temperature from IoT cloud platforms ThingSpeak and Blynk. It shows live vital-sign tiles, trend charts with alert thresholds, an alert log and a data log table with CSV copy. Clean medical-label look in white, emerald and pink. Includes ESP32 firmware and setup steps.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0b0b,#eaf5ef);--mute:light-dark(#5a615d,#9fb3a8);--em:#00a86b;--emd:light-dark(#00804f,#3ad18f);--pk:light-dark(#ffd6e0,#3a1d26);--pkink:light-dark(#7a1631,#ffc2d1);--card:light-dark(#f4f7f5,#0b2219);--line:light-dark(#dfe5e1,#1d3a2d);--red:light-dark(#c8102e,#ff6b81)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:800;line-height:1.05;margin:0}
+h2{font-size:clamp(24px,3.4vw,34px);margin-bottom:14px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,3vw,32px)}
+button,input,select{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 18px;border-radius:10px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--em);outline-offset:2px}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+.small{font-size:13px;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+header{background:var(--em);color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;padding-block:26px 22px}
+header h1{font-size:clamp(32px,5vw,52px)}
+header p{margin:6px 0 0;max-width:62ch;opacity:.92}
+.status{display:flex;align-items:center;gap:10px;background:#fff;color:#04140d;border-radius:999px;padding:8px 16px;font-weight:600;font-size:15px}
+.dot{width:12px;height:12px;border-radius:50%;background:#999}
+.dot.on{background:var(--em);box-shadow:0 0 0 4px #00a86b33;animation:pulse 1.6s infinite}
+.dot.err{background:#c8102e}
+@keyframes pulse{50%{box-shadow:0 0 0 8px #00a86b00}}
+nav.scroll{display:flex;gap:6px;padding:10px 0;white-space:nowrap}
+nav a{color:inherit;text-decoration:none;padding:6px 12px;border-radius:8px;font-weight:600;font-size:15px}
+nav a:hover{background:var(--card)}
+.navbar{border-bottom:1px solid var(--line);background:var(--bg)}
+@media(min-width:900px){.navbar{position:sticky;top:0;z-index:5}}
+</style>
+<header><div class="wrap">
+  <div>
+    <h1>Remote patient monitoring</h1>
+    <p>Heart rate, SpO₂, temperature, blood pressure, respiration and room conditions from an ESP32, logged on ThingSpeak and streamed through Blynk.</p>
+  </div>
+  <div class="status" role="status"><span class="dot" id="dot"></span><span id="statusTxt">Starting…</span></div>
+</div></header>
+<div class="navbar"><div class="wrap"><nav class="scroll">
+  <a href="#vitals">Vitals</a><a href="#trends">Trends</a><a href="#stats">Statistics</a><a href="#alerts">Alerts</a><a href="#log">Data log</a><a href="#connect">Connect</a><a href="#direct">ThingSpeak &amp; Blynk</a><a href="#firmware">Firmware</a><a href="#deploy">Deploy</a><a href="#summary">Summary</a>
+</nav></div></div>
+
+<style>
+#vitals{padding-block:28px}
+.ptitle{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;margin-bottom:16px}
+.ptitle b{font-size:20px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}
+.tile{border:2px solid var(--ink);border-radius:16px;padding:18px 20px;display:grid;gap:4px;background:var(--bg)}
+.tile.alarm{background:var(--pk);border-color:var(--red)}
+.tile .lbl{font-weight:600;color:var(--mute);font-size:15px}
+.tile .val{font-size:clamp(44px,6vw,64px);font-weight:800;line-height:1}
+.tile .val small{font-size:18px;font-weight:600;margin-left:4px;color:var(--mute);white-space:nowrap}
+.tile .val.long{font-size:clamp(34px,3.6vw,46px)}
+.tile .chg{font-size:14px}
+.tile .rng{font-size:13px;color:var(--mute)}
+.tile.alarm .chg{color:var(--pkink);font-weight:600}
+.spark{height:42px;width:100%;display:block}
+</style>
+<section id="vitals" class="wrap">
+  <div class="ptitle"><b id="patient">Bed 4 · Patient #RPM-0217</b><span class="small" id="demoNote">Sample data generated in your browser. Connect your channel below to see real readings.</span></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="tiles" id="tiles2" style="margin-top:14px"></div>
+</section>
+
+<style>
+#trends{background:var(--card);padding-block:32px;border-block:1px solid var(--line)}
+.tbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:12px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent;color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px}
+.cbox{background:var(--bg);border-radius:14px;padding:14px 16px;border:1px solid var(--line)}
+.cbox h3{font-size:17px;margin-bottom:6px}
+.cbox .cv{position:relative;height:220px}
+</style>
+<section id="trends"><div class="wrap">
+  <div class="tbar"><h2 style="margin:0">Trends</h2>
+    <div class="seg" role="group" aria-label="Time window" id="win">
+      <button data-n="30" aria-pressed="false">Last 30</button><button data-n="60" aria-pressed="true">Last 60</button><button data-n="200" aria-pressed="false">All</button>
+    </div></div>
+  <p class="small" style="margin-top:0">Shaded bands show the normal range set in Connect → Alert thresholds.</p>
+  <div class="charts">
+    <div class="cbox"><h3>Heart rate (bpm)</h3><div class="cv"><canvas id="cHR"></canvas></div></div>
+    <div class="cbox"><h3>SpO₂ (%)</h3><div class="cv"><canvas id="cSpO2"></canvas></div></div>
+    <div class="cbox"><h3>Body temperature (°C)</h3><div class="cv"><canvas id="cTemp"></canvas></div></div>
+    <div class="cbox"><h3>Blood pressure (mmHg) · <span style="color:#c8102e">systolic</span> / <span style="color:#7a5af8">diastolic</span></h3><div class="cv"><canvas id="cBP"></canvas></div></div>
+    <div class="cbox"><h3>Respiration rate (breaths/min)</h3><div class="cv"><canvas id="cRR"></canvas></div></div>
+    <div class="cbox"><h3>Room · <span style="color:#d97706">temperature °C</span> / <span style="color:#0891b2">humidity %</span></h3><div class="cv"><canvas id="cEnv"></canvas></div></div>
+  </div>
+</div></section>
+
+<style>
+#stats{padding-block:32px}
+#stats td:first-child{font-weight:600}
+.tir{display:flex;align-items:center;gap:8px}
+.tir i{display:block;height:10px;border-radius:5px;background:var(--em);flex:none}
+.tir.low i{background:var(--red)}
+</style>
+<section id="stats" class="wrap">
+  <h2>Statistics</h2>
+  <p class="small" style="margin-top:-6px">Over every reading logged in this session. Time in range is the share of readings inside your alert thresholds.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Vital</th><th>Latest</th><th>Min</th><th>Average</th><th>Max</th><th>Time in range</th></tr></thead><tbody id="sbody"></tbody></table></div>
+</section>
+
+<style>
+#alerts,#log{padding-block:32px}
+.alist{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.alist li{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:12px 16px;border-radius:12px;background:var(--pk);color:var(--pkink)}
+.alist li b{color:var(--ink)}
+.alist .none{background:var(--card);color:var(--mute);grid-template-columns:1fr}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:32px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+th{font-size:14px;color:var(--mute);font-weight:600}
+td.bad{color:var(--red);font-weight:800}
+.tablebox{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+</style>
+<div class="wrap two">
+  <section id="alerts">
+    <h2>Alerts</h2>
+    <p class="small" style="margin-top:-6px">Raised when a reading leaves its threshold. The ESP32 sends the same alerts as Blynk push notifications.</p>
+    <ul class="alist" id="alist"></ul>
+  </section>
+  <section id="log">
+    <h2>Data log</h2>
+    <div class="row"><button id="copyCsv">Copy as CSV</button><span class="small" id="copyMsg" aria-live="polite"></span><span class="small" id="count"></span></div>
+    <div class="tablebox"><table class="stack"><thead><tr><th>Time</th><th>HR</th><th>SpO₂</th><th>Temp</th><th>BP</th><th>RR</th><th>Room</th></tr></thead><tbody id="tbody"></tbody></table></div>
+  </section>
+</div>
+
+<style>
+#connect{background:var(--pk);padding-block:36px}
+#connect h2,#connect h3{color:var(--ink)}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px}
+.panel{background:var(--bg);border-radius:16px;padding:18px 20px;display:grid;gap:10px;align-content:start}
+.panel h3{font-size:19px}
+label{display:grid;gap:4px;font-weight:600;font-size:14px}
+input,select{min-height:44px;padding:8px 12px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+.radios{display:flex;flex-wrap:wrap;gap:8px}
+.radios label{display:flex;align-items:center;gap:8px;border:2px solid var(--line);border-radius:10px;padding:8px 14px;min-height:44px;cursor:pointer}
+.radios input{width:auto;min-height:0}
+.radios label:has(input:checked){border-color:var(--em);background:light-dark(#e6f7f0,#0b2a1e)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.msg{padding:12px 16px;border-radius:12px;background:var(--bg);border-left:6px solid var(--em);margin-top:16px}
+.msg.err{border-color:var(--red)}
+</style>
+<section id="connect"><div class="wrap">
+  <h2>Connect your cloud</h2>
+  <form id="cfg" class="cgrid" autocomplete="off">
+    <div class="panel">
+      <h3>Data source</h3>
+      <div class="radios">
+        <label><input type="radio" name="src" id="srcDemo" value="demo" checked> Demo</label>
+        <label><input type="radio" name="src" id="srcTs" value="ts"> ThingSpeak</label>
+        <label><input type="radio" name="src" id="srcBl" value="blynk"> Blynk</label>
+      </div>
+      <label>Patient label<input id="pname" value="Bed 4 · Patient #RPM-0217"></label>
+      <label>Refresh every (seconds)<input id="every" type="number" min="5" value="15"></label>
+      <button type="submit">Apply and connect</button>
+    </div>
+    <div class="panel">
+      <h3>ThingSpeak (logging)</h3>
+      <label>Channel ID<input id="tsChan" inputmode="numeric" placeholder="e.g. 2412345"></label>
+      <label>Read API key<input id="tsRead" placeholder="Leave empty for a public channel"></label>
+      <p class="small" style="margin:0">field1 heart rate · field2 SpO₂ · field3 body temp · field4 systolic · field5 diastolic · field6 respiration · field7 room temp · field8 humidity. The page loads the latest 200 entries as history.</p>
+    </div>
+    <div class="panel">
+      <h3>Blynk (live)</h3>
+      <label>Server<select id="blSrv"><option value="blynk.cloud">blynk.cloud (auto)</option><option value="blr1.blynk.cloud">blr1.blynk.cloud (India)</option><option value="fra1.blynk.cloud">fra1.blynk.cloud (Europe)</option><option value="ny3.blynk.cloud">ny3.blynk.cloud (US)</option><option value="sgp1.blynk.cloud">sgp1.blynk.cloud (Singapore)</option></select></label>
+      <label>Device auth token<input id="blTok" placeholder="Only the token, e.g. 9kEC…"></label>
+      <p class="small" style="margin:0">V0 heart rate · V1 SpO₂ · V2 body temp · V3 systolic · V4 diastolic · V5 respiration · V6 room temp · V7 humidity. Blynk keeps only the latest value, so history builds up while this page is open.</p>
+    </div>
+    <div class="panel">
+      <h3>Alert thresholds</h3>
+      <div class="pair"><label>HR low<input id="hrLo" type="number" value="50"></label><label>HR high<input id="hrHi" type="number" value="120"></label></div>
+      <label>SpO₂ low (%)<input id="spLo" type="number" value="92"></label>
+      <label>Temp high (°C)<input id="tHi" type="number" step="0.1" value="38"></label>
+      <div class="pair"><label>Systolic low<input id="sysLo" type="number" value="90"></label><label>Systolic high<input id="sysHi" type="number" value="140"></label></div>
+      <div class="pair"><label>Resp. low<input id="rrLo" type="number" value="12"></label><label>Resp. high<input id="rrHi" type="number" value="20"></label></div>
+    </div>
+  </form>
+  <div class="msg" id="cmsg" hidden></div>
+</div></section>
+
+<style>
+#direct{padding-block:36px}
+.lead{max-width:75ch;margin:-4px 0 18px}
+.lks{display:flex;flex-wrap:wrap;gap:8px}
+.lk{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:10px;border:2px solid var(--ink);color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
+.lk.pri{background:var(--em);border-color:var(--em);color:#fff}
+.lk[aria-disabled=true]{opacity:.35;pointer-events:none}
+.lk:focus-visible{outline:3px solid var(--em);outline-offset:2px}
+#direct .panel{border:2px solid var(--ink)}
+.panel h4{margin:6px 0 0;font-size:15px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:12px}
+.drop input{border:0;padding:6px 0;min-height:0}
+textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-height:80px;padding:8px 10px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
+.tv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tv input{min-height:40px}
+.hint{font-size:13px;color:var(--mute);margin:0}
+</style>
+<section id="direct"><div class="wrap">
+  <h2>Use ThingSpeak and Blynk directly</h2>
+  <p class="lead">These work right here in this link. Fill in your Channel ID, keys and Blynk token in <a href="#connect">Connect</a> above and the buttons switch on. Links open ThingSpeak or Blynk in a new tab; files you download from them load straight into the charts, statistics and summary.</p>
+  <div class="cgrid">
+    <div class="panel">
+      <h3>ThingSpeak</h3>
+      <div class="lks">
+        <a class="lk pri" id="lTsOpen" target="_blank" rel="noopener">Open my channel</a>
+        <a class="lk" id="lTsJson" target="_blank" rel="noopener">Latest 20 readings</a>
+        <a class="lk" id="lTsCsv" target="_blank" rel="noopener">Download all as CSV</a>
+      </div>
+      <h4>Load ThingSpeak data into this dashboard</h4>
+      <div class="drop"><label>Choose the CSV or JSON you downloaded<input type="file" id="tsFile" accept=".csv,.json,text/csv,application/json"></label></div>
+      <p class="hint">Press “Download all as CSV”, save the file, then choose it here. Up to 8000 entries.</p>
+    </div>
+    <div class="panel">
+      <h3>Blynk</h3>
+      <div class="lks">
+        <a class="lk pri" id="lBlOpen" href="https://blynk.cloud/dashboard" target="_blank" rel="noopener">Open Blynk Console</a>
+        <a class="lk" id="lBlGet" target="_blank" rel="noopener">Get latest values</a>
+      </div>
+      <h4>Add a live Blynk reading</h4>
+      <label>Paste what “Get latest values” shows<textarea id="blPaste" placeholder='{"V0":78,"V1":97,"V2":36.8,"V3":121,"V4":79,"V5":16,"V6":27.4,"V7":61}'></textarea></label>
+      <button type="button" id="blAdd">Add reading</button>
+      <div class="drop"><label>Or load a CSV export from Blynk<input type="file" id="blFile" accept=".csv,text/csv"></label></div>
+      <p class="hint">CSV columns are matched by name (time, heart rate, SpO2, temp, systolic, diastolic, resp, room, humidity, or V0–V7).</p>
+    </div>
+    <div class="panel">
+      <h3>Send a test reading</h3>
+      <p class="hint">Check your channel and Blynk dashboard without the ESP32. ThingSpeak accepts one update every 15 seconds on the free plan.</p>
+      <label>ThingSpeak Write API key<input id="tsWrite" placeholder="Only used for this button, not saved"></label>
+      <div class="tv">
+        <label>Heart rate<input id="tv0" type="number" value="78"></label><label>SpO₂<input id="tv1" type="number" value="97"></label>
+        <label>Body temp<input id="tv2" type="number" step="0.1" value="36.8"></label><label>Systolic<input id="tv3" type="number" value="121"></label>
+        <label>Diastolic<input id="tv4" type="number" value="79"></label><label>Respiration<input id="tv5" type="number" value="16"></label>
+        <label>Room temp<input id="tv6" type="number" step="0.1" value="27.4"></label><label>Humidity<input id="tv7" type="number" value="61"></label>
+      </div>
+      <div class="lks"><button type="button" class="ghost" id="tvNormal">Normal values</button><button type="button" class="ghost" id="tvBad">Abnormal values</button></div>
+      <div class="lks">
+        <a class="lk pri" id="lTsSend" target="_blank" rel="noopener">Send to ThingSpeak</a>
+        <a class="lk pri" id="lBlSend" target="_blank" rel="noopener">Send to Blynk</a>
+      </div>
+    </div>
+  </div>
+  <div class="msg" id="dmsg" hidden></div>
+</div></section>
+
+<style>
+#firmware,#deploy{padding-block:36px}
+.steps{display:grid;gap:10px;counter-reset:s;padding:0;margin:0;list-style:none}
+.steps li{counter-increment:s;display:grid;grid-template-columns:40px 1fr;gap:12px;align-items:start}
+.steps li::before{content:counter(s);width:36px;height:36px;border-radius:50%;background:var(--em);color:#fff;font-weight:800;display:grid;place-items:center}
+pre{background:#04140d;color:#d8f3e5;border-radius:14px;padding:16px 18px;font:13.5px/1.5 ui-monospace,Menlo,Consolas,monospace;max-height:520px}
+.wiring{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:6px 0 18px}
+.wiring div{border:2px solid var(--ink);border-radius:14px;padding:12px 16px}
+.wiring b{display:block;margin-bottom:4px}
+</style>
+<section id="firmware" class="wrap">
+  <h2>ESP32 firmware</h2>
+  <div class="wiring">
+    <div><b>MAX30102 pulse oximeter</b>VIN → 3.3V · GND → GND<br>SDA → GPIO21 · SCL → GPIO22</div>
+    <div><b>DS18B20 temperature probe</b>VCC → 3.3V · GND → GND<br>DATA → GPIO4, 4.7 kΩ pull-up to 3.3V</div>
+    <div><b>DHT11 room sensor</b>VCC → 3.3V · GND → GND<br>DATA → GPIO15</div>
+    <div><b>Optional: BP module</b>UART cuff module (e.g. KM-55) TX → GPIO16 · RX → GPIO17. Without it, BP and respiration send 0 and show “—”.</div>
+    <div><b>Libraries</b>Blynk · ThingSpeak · SparkFun MAX3010x · OneWire · DallasTemperature · DHT sensor library</div>
+  </div>
+  <div class="row"><button id="copyFw">Copy firmware</button><span class="small" id="fwMsg" aria-live="polite"></span></div>
+  <pre id="fw"><code>/*
+  Remote Patient Monitoring - ESP32 firmware
+  Sends 8 readings to ThingSpeak (data logging) and Blynk (live dashboard):
+    ThingSpeak field / Blynk pin
+      field1 / V0  Heart rate (bpm)        field5 / V4  Diastolic BP (mmHg)
+      field2 / V1  SpO2 (%)                field6 / V5  Respiration rate (/min)
+      field3 / V2  Body temperature (C)    field7 / V6  Room temperature (C)
+      field4 / V3  Systolic BP (mmHg)      field8 / V7  Room humidity (%)
+  Hardware:
+    - ESP32 DevKit
+    - MAX30102 pulse oximeter  (SDA -&gt; GPIO21, SCL -&gt; GPIO22, VIN -&gt; 3.3V, GND)
+    - DS18B20 temperature probe (DATA -&gt; GPIO4 with 4.7k pull-up to 3.3V)
+    - DHT11 room sensor        (DATA -&gt; GPIO15)
+    - Optional UART BP module  (module TX -&gt; GPIO16, RX -&gt; GPIO17), e.g. KM-55 style
+      modules that print "sys,dia,pulse" lines. Without it, BP sends 0.
+    Respiration rate is estimated from the slow baseline swing of the PPG (IR) signal;
+    treat it as approximate.
+  Libraries (Arduino Library Manager):
+    - Blynk  (by Volodymyr Shymanskyy)
+    - ThingSpeak (by MathWorks)
+    - SparkFun MAX3010x Pulse and Proximity Sensor Library
+    - OneWire, DallasTemperature
+    - DHT sensor library (Adafruit)
+  Educational prototype only - not a medical device.
+*/
+
+// ---- Blynk template info (copy from Blynk Console &gt; Template &gt; Firmware configuration) ----
+#define BLYNK_TEMPLATE_ID   "TMPLxxxxxxxx"
+#define BLYNK_TEMPLATE_NAME "Patient Monitor"
+#define BLYNK_AUTH_TOKEN    "YOUR_BLYNK_DEVICE_TOKEN"
+#define BLYNK_PRINT Serial
+
+#include &lt;WiFi.h&gt;
+#include &lt;BlynkSimpleEsp32.h&gt;
+#include &lt;ThingSpeak.h&gt;
+#include &lt;Wire.h&gt;
+#include "MAX30105.h"
+#include "spo2_algorithm.h"
+#include &lt;OneWire.h&gt;
+#include &lt;DallasTemperature.h&gt;
+#include &lt;DHT.h&gt;
+
+// ---- Wi-Fi ----
+char ssid[] = "YOUR_WIFI_NAME";
+char pass[] = "YOUR_WIFI_PASSWORD";
+
+// ---- ThingSpeak ----
+unsigned long tsChannel = 0000000;            // your channel ID
+const char*   tsWriteKey = "YOUR_WRITE_API_KEY";
+const unsigned long TS_INTERVAL = 20000;      // free plan: min 15 s between writes
+
+// ---- Alert thresholds (match the dashboard) ----
+const int   HR_LOW = 50, HR_HIGH = 120;
+const int   SPO2_LOW = 92;
+const float TEMP_HIGH = 38.0;
+const int   SYS_LOW = 90, SYS_HIGH = 140;
+const int   RR_LOW = 12, RR_HIGH = 20;
+
+// ---- Sensors ----
+MAX30105 pox;
+OneWire oneWire(4);
+DallasTemperature tempSensor(&amp;oneWire);
+DHT dht(15, DHT11);
+HardwareSerial BP(2);                         // UART2 on GPIO16/17
+
+#define BUF_LEN 100
+uint32_t irBuf[BUF_LEN], redBuf[BUF_LEN];
+int32_t spo2, heartRate;
+int8_t  spo2Valid, hrValid;
+
+WiFiClient tsClient;
+BlynkTimer timer;
+unsigned long lastTs = 0;
+float lastHR = 0, lastSpO2 = 0, lastTemp = 0;
+float lastSys = 0, lastDia = 0, lastRR = 0, roomT = 0, roomH = 0;
+
+void readOximeter() {
+  // Collect 100 samples (~4 s at 25 sps), keeping Blynk alive while waiting
+  for (int i = 0; i &lt; BUF_LEN; i++) {
+    while (!pox.available()) { pox.check(); Blynk.run(); }
+    redBuf[i] = pox.getRed();
+    irBuf[i]  = pox.getIR();
+    pox.nextSample();
+  }
+  maxim_heart_rate_and_oxygen_saturation(irBuf, BUF_LEN, redBuf,
+                                         &amp;spo2, &amp;spo2Valid, &amp;heartRate, &amp;hrValid);
+  bool fingerOn = irBuf[BUF_LEN - 1] &gt; 50000;
+  if (fingerOn &amp;&amp; hrValid &amp;&amp; heartRate &gt; 30 &amp;&amp; heartRate &lt; 220) lastHR = heartRate;
+  if (fingerOn &amp;&amp; spo2Valid &amp;&amp; spo2 &gt; 70 &amp;&amp; spo2 &lt;= 100)        lastSpO2 = spo2;
+  if (!fingerOn) { lastHR = 0; lastSpO2 = 0; lastRR = 0; return; }
+
+  // Approximate respiration: count slow peaks of the smoothed IR baseline over the 4 s window
+  // (respiration modulates the PPG baseline). Average over several windows for stability.
+  static float rrAvg = 0;
+  float prev = 0, smooth = irBuf[0];
+  int peaks = 0; bool rising = false;
+  for (int i = 1; i &lt; BUF_LEN; i++) {
+    smooth = 0.9 * smooth + 0.1 * irBuf[i];
+    if (smooth &gt; prev) rising = true;
+    else if (rising &amp;&amp; smooth &lt; prev) { peaks++; rising = false; }
+    prev = smooth;
+  }
+  float rrNow = peaks * 15.0;                  // peaks per 4 s -&gt; per minute
+  if (rrNow &gt;= 6 &amp;&amp; rrNow &lt;= 40) rrAvg = rrAvg == 0 ? rrNow : 0.8 * rrAvg + 0.2 * rrNow;
+  lastRR = round(rrAvg);
+}
+
+void readRoom() {
+  float t = dht.readTemperature(), h = dht.readHumidity();
+  if (!isnan(t)) roomT = t;
+  if (!isnan(h)) roomH = h;
+}
+
+void readBP() {
+  // Expects lines like "121,79,72" from the BP module after each measurement
+  while (BP.available()) {
+    String line = BP.readStringUntil('\n');
+    int a = line.indexOf(','), b = line.indexOf(',', a + 1);
+    if (a &gt; 0) {
+      int s = line.substring(0, a).toInt();
+      int d = line.substring(a + 1, b &gt; 0 ? b : line.length()).toInt();
+      if (s &gt; 60 &amp;&amp; s &lt; 250 &amp;&amp; d &gt; 30 &amp;&amp; d &lt; 150) { lastSys = s; lastDia = d; }
+    }
+  }
+}
+
+void readTemperature() {
+  tempSensor.requestTemperatures();
+  float t = tempSensor.getTempCByIndex(0);
+  if (t &gt; 20 &amp;&amp; t &lt; 45) lastTemp = t;
+}
+
+void sendToBlynk() {
+  Blynk.virtualWrite(V0, lastHR);
+  Blynk.virtualWrite(V1, lastSpO2);
+  Blynk.virtualWrite(V2, lastTemp);
+  Blynk.virtualWrite(V3, lastSys);
+  Blynk.virtualWrite(V4, lastDia);
+  Blynk.virtualWrite(V5, lastRR);
+  Blynk.virtualWrite(V6, roomT);
+  Blynk.virtualWrite(V7, roomH);
+
+  // Create these events in Blynk Console &gt; Template &gt; Events (enable notifications)
+  if (lastHR &gt; 0 &amp;&amp; (lastHR &lt; HR_LOW || lastHR &gt; HR_HIGH))
+    Blynk.logEvent("abnormal_hr", String("Heart rate: ") + lastHR + " bpm");
+  if (lastSpO2 &gt; 0 &amp;&amp; lastSpO2 &lt; SPO2_LOW)
+    Blynk.logEvent("low_spo2", String("SpO2: ") + lastSpO2 + " %");
+  if (lastTemp &gt; TEMP_HIGH)
+    Blynk.logEvent("fever", String("Temperature: ") + lastTemp + " C");
+  if (lastSys &gt; 0 &amp;&amp; (lastSys &lt; SYS_LOW || lastSys &gt; SYS_HIGH))
+    Blynk.logEvent("abnormal_bp", String("BP: ") + lastSys + "/" + lastDia + " mmHg");
+  if (lastRR &gt; 0 &amp;&amp; (lastRR &lt; RR_LOW || lastRR &gt; RR_HIGH))
+    Blynk.logEvent("abnormal_rr", String("Respiration: ") + lastRR + " /min");
+}
+
+void sendToThingSpeak() {
+  ThingSpeak.setField(1, lastHR);
+  ThingSpeak.setField(2, lastSpO2);
+  ThingSpeak.setField(3, lastTemp);
+  ThingSpeak.setField(4, lastSys);
+  ThingSpeak.setField(5, lastDia);
+  ThingSpeak.setField(6, lastRR);
+  ThingSpeak.setField(7, roomT);
+  ThingSpeak.setField(8, roomH);
+  int code = ThingSpeak.writeFields(tsChannel, tsWriteKey);
+  Serial.println(code == 200 ? "ThingSpeak: OK" : "ThingSpeak error: " + String(code));
+}
+
+void setup() {
+  Serial.begin(115200);
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);   // add "blr1.blynk.cloud", 80 if your account is on the India server
+  ThingSpeak.begin(tsClient);
+
+  if (!pox.begin(Wire, I2C_SPEED_FAST)) {
+    Serial.println("MAX30102 not found - check wiring");
+    while (1) delay(1000);
+  }
+  // ledBrightness, sampleAverage, ledMode(2=Red+IR), sampleRate, pulseWidth, adcRange
+  pox.setup(60, 4, 2, 100, 411, 4096);
+  tempSensor.begin();
+  dht.begin();
+  BP.begin(9600, SERIAL_8N1, 16, 17);
+
+  timer.setInterval(5000L, sendToBlynk);       // live view every 5 s
+}
+
+void loop() {
+  Blynk.run();
+  timer.run();
+  readOximeter();
+  readTemperature();
+  readRoom();
+  readBP();
+  Serial.printf("HR %.0f  SpO2 %.0f  Temp %.1f  BP %.0f/%.0f  RR %.0f  Room %.1fC %.0f%%\n",
+                lastHR, lastSpO2, lastTemp, lastSys, lastDia, lastRR, roomT, roomH);
+
+  if (millis() - lastTs &gt;= TS_INTERVAL) {
+    lastTs = millis();
+    sendToThingSpeak();
+  }
+}
+</code></pre>
+</section>
+
+<section id="deploy" style="background:var(--card);border-top:1px solid var(--line)"><div class="wrap">
+  <h2>Set up and deploy</h2>
+  <div class="two">
+    <ol class="steps">
+      <li><div><b>ThingSpeak channel.</b> At thingspeak.mathworks.com create a channel and enable all 8 fields: Heart rate, SpO2, Body temp, Systolic, Diastolic, Respiration, Room temp, Humidity. Copy the Channel ID, Write API key and Read API key.</div></li>
+      <li><div><b>Blynk template.</b> At blynk.cloud create a template, add datastreams V0 heart rate (0–220), V1 SpO₂ (0–100), V2 body temp (25–45, decimal), V3 systolic (0–250), V4 diastolic (0–150), V5 respiration (0–60), V6 room temp (decimal), V7 humidity (0–100). Add events <code>abnormal_hr</code>, <code>low_spo2</code>, <code>fever</code>, <code>abnormal_bp</code>, <code>abnormal_rr</code> with notifications on. Add a device and copy its auth token.</div></li>
+      <li><div><b>Blynk dashboards.</b> On the web dashboard and the Blynk app add Gauge widgets for V0–V5, Labels for V6–V7 and a SuperChart with the vitals.</div></li>
+      <li><div><b>Flash the ESP32.</b> Fill in Wi-Fi, Blynk IDs and ThingSpeak keys in the firmware, select “ESP32 Dev Module” in Arduino IDE and upload. Serial monitor at 115200 shows each reading.</div></li>
+    </ol>
+    <ol class="steps" start="5" style="counter-reset:s 4">
+      <li><div><b>Host this page.</b> Download <code>index.html</code> and put it in a public GitHub repo, then Settings → Pages → Deploy from branch “main”. Your dashboard is live at <code>https://&lt;username&gt;.github.io/&lt;repo&gt;/</code>. Netlify Drop (drag the file in) works too.</div></li>
+      <li><div><b>Connect.</b> Open your hosted page, choose ThingSpeak or Blynk in Connect, paste the Channel ID / token and press Apply. Settings are remembered in that browser.</div></li>
+      <li><div><b>Why host it?</b> Inside the Claude viewer, pages may not call outside servers, so live mode only works on your hosted copy. Demo mode works everywhere.</div></li>
+      <li><div><b>Safety.</b> Use a Read key here, never the Write key. This is an educational prototype, not a certified medical device.</div></li>
+    </ol>
+  </div>
+</div></section>
+
+<style>
+#summary{background:var(--em);color:#fff;padding-block:40px}
+#summary h2{color:#fff}
+.sumtop{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;margin-bottom:18px}
+.verdict{background:#fff;color:#04140d;border-radius:16px;padding:18px 22px;margin-bottom:18px}
+.verdict b{font-size:clamp(22px,3vw,30px);display:block;line-height:1.1;margin-bottom:6px}
+.verdict.warn{background:#ffd6e0;color:#5c0f24}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;margin-bottom:18px}
+.kpis div{background:#ffffff1f;border:1px solid #ffffff55;border-radius:14px;padding:12px 16px}
+.kpis span{display:block;font-size:14px;opacity:.9}
+.kpis strong{font-size:30px;font-weight:800;line-height:1.1}
+.sumtext{background:#04140d;color:#eaf5ef;border-radius:16px;padding:18px 22px}
+.sumtext p{margin:0 0 10px;max-width:80ch}
+.sumtext ul{margin:0 0 10px;padding-left:20px}
+#summary button{background:#fff;color:#04140d;border-color:#fff}
+#summary .small{color:#eafff4}
+</style>
+<section id="summary"><div class="wrap">
+  <div class="sumtop"><h2 style="margin:0">Session summary</h2><div class="row" style="margin:0"><button id="copySum">Copy summary</button><span class="small" id="sumMsg" aria-live="polite"></span></div></div>
+  <div class="verdict" id="verdict"></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="sumtext" id="sumtext"></div>
+  <p class="small">Written automatically from the readings above and updated with every new reading. Educational prototype, not a medical diagnosis.</p>
+</div></section>
+
+<footer class="wrap small" style="padding-block:20px">Remote patient monitoring · ThingSpeak + Blynk · ESP32</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEYS=['pname','every','tsChan','tsRead','blSrv','blTok','hrLo','hrHi','spLo','tHi','sysLo','sysHi','rrLo','rrHi'];
+let data=[], alerts=[], timer=null, win=60, charts={}, src='demo';
+const SRCNAME={demo:'demo simulation',ts:'ThingSpeak',blynk:'Blynk',import:'imported file',manual:'Blynk readings'};
+
+/* ---------- settings ---------- */
+function loadCfg(){try{const s=JSON.parse(localStorage.getItem('rpm-cfg')||'{}');KEYS.forEach(k=>{if(s[k]!=null&&$(k))$(k).value=s[k]});if(s.src)document.querySelector(`input[name=src][value="${s.src}"]`).checked=true}catch(e){}}
+function saveCfg(){try{const s={src:cfg().src};KEYS.forEach(k=>s[k]=$(k).value);localStorage.setItem('rpm-cfg',JSON.stringify(s))}catch(e){}}
+function cfg(){const n=k=>+$(k).value;return{src:document.querySelector('input[name=src]:checked').value,every:Math.max(5,n('every')||15),hrLo:n('hrLo'),hrHi:n('hrHi'),spLo:n('spLo'),tHi:n('tHi'),sysLo:n('sysLo'),sysHi:n('sysHi'),rrLo:n('rrLo'),rrHi:n('rrHi')}}
+
+/* ---------- status ---------- */
+function status(txt,cls){$('statusTxt').textContent=txt;$('dot').className='dot '+(cls||'')}
+function note(txt,err){const m=$('cmsg');m.hidden=!txt;m.textContent=txt||'';m.className='msg'+(err?' err':'')}
+
+/* ---------- vitals definition ---------- */
+const VIT=[
+ {k:'hr', name:'Heart rate',       unit:'bpm',  d:0, ok:(v,c)=>v>=c.hrLo&&v<=c.hrHi,   rng:c=>`Normal ${c.hrLo}–${c.hrHi}`},
+ {k:'sp', name:'SpO₂',             unit:'%',    d:0, ok:(v,c)=>v>=c.spLo,               rng:c=>`Alert below ${c.spLo}`},
+ {k:'t',  name:'Body temperature', unit:'°C',   d:1, ok:(v,c)=>v<=c.tHi,                rng:c=>`Alert above ${c.tHi}`},
+ {k:'sys',name:'Systolic BP',      unit:'mmHg', d:0, ok:(v,c)=>v>=c.sysLo&&v<=c.sysHi, rng:c=>`Normal ${c.sysLo}–${c.sysHi}`},
+ {k:'dia',name:'Diastolic BP',     unit:'mmHg', d:0, ok:(v)=>v>=60&&v<=90,              rng:()=>'Normal 60–90'},
+ {k:'rr', name:'Respiration rate', unit:'/min', d:0, ok:(v,c)=>v>=c.rrLo&&v<=c.rrHi,   rng:c=>`Normal ${c.rrLo}–${c.rrHi}`},
+ {k:'rt', name:'Room temperature', unit:'°C',   d:1, ok:(v)=>v>=18&&v<=32,              rng:()=>'Comfort 18–32'},
+ {k:'rh', name:'Room humidity',    unit:'%',    d:0, ok:(v)=>v>=30&&v<=70,              rng:()=>'Comfort 30–70'}];
+const V=Object.fromEntries(VIT.map(v=>[v.k,v]));
+const fmt=(k,v)=>v?(+v).toFixed(V[k].d):'—';
+
+/* ---------- evaluation ---------- */
+function flags(r){const c=cfg(),f={};for(const k of['hr','sp','t','sys','rr'])f[k]=r[k]>0&&!V[k].ok(r[k],c);return f}
+function checkAlerts(r){const c=cfg(),f=flags(r),tm=r.time,add=(what,v,lim)=>alerts.unshift({tm,what,v,lim});
+  if(f.hr)add('Heart rate',r.hr+' bpm',r.hr<c.hrLo?'below '+c.hrLo:'above '+c.hrHi);
+  if(f.sp)add('SpO₂',r.sp+' %','below '+c.spLo);
+  if(f.t)add('Temperature',r.t.toFixed(1)+' °C','above '+c.tHi);
+  if(f.sys)add('Blood pressure',r.sys+'/'+r.dia+' mmHg',r.sys<c.sysLo?'below '+c.sysLo:'above '+c.sysHi);
+  if(f.rr)add('Respiration',r.rr+' /min',r.rr<c.rrLo?'below '+c.rrLo:'above '+c.rrHi);
+  alerts=alerts.slice(0,40)}
+/* Simplified early warning score (NEWS2-style bands; educational) */
+function ews(r){let s=0,red=false;const p=x=>{s+=x;if(x===3)red=true};
+  if(r.rr>0)p(r.rr<=8?3:r.rr<=11?1:r.rr<=20?0:r.rr<=24?2:3);
+  if(r.sp>0)p(r.sp<=91?3:r.sp<=93?2:r.sp<=95?1:0);
+  if(r.sys>0)p(r.sys<=90?3:r.sys<=100?2:r.sys<=110?1:r.sys<=219?0:3);
+  if(r.hr>0)p(r.hr<=40?3:r.hr<=50?1:r.hr<=90?0:r.hr<=110?1:r.hr<=130?2:3);
+  if(r.t>0)p(r.t<=35?3:r.t<=36?1:r.t<=38?0:r.t<=39?1:2);
+  const lvl=s>=7?'High':s>=5||red?'Medium':'Low';return{s,lvl}}
+
+/* ---------- demo generator ---------- */
+let dm;
+function demoReset(){dm={hr:78,sp:97.5,t:36.8,sys:122,dia:79,rr:16,rt:27.5,rh:62,n:0}}
+function demoReading(time){dm.n++;const j=x=>(Math.random()-.5)*x,n=dm.n;
+  let hr=dm.hr+j(4),sp=dm.sp+j(.8),t=dm.t+j(.06),sys=dm.sys+j(5),dia=dm.dia+j(3),rr=dm.rr+j(2);
+  if(n%47>41){hr+=46;rr+=6}            // tachycardia episode
+  if(n%61>56){sp-=6;rr+=4}             // desaturation episode
+  if(n%83>77){sys+=28;dia+=12}         // hypertensive spike
+  dm.hr+=(78-dm.hr)*.1;dm.sp+=(97.5-dm.sp)*.1;dm.t+=(36.9-dm.t)*.05+(n%120>100?.03:0);
+  dm.sys+=(122-dm.sys)*.1;dm.dia+=(79-dm.dia)*.1;dm.rr+=(16-dm.rr)*.1;
+  dm.rt+=j(.1)+(27.5-dm.rt)*.02;dm.rh+=j(.6)+(62-dm.rh)*.03;
+  return{time,hr:Math.round(hr),sp:Math.round(Math.min(100,sp)),t:+t.toFixed(1),sys:Math.round(sys),dia:Math.round(dia),rr:Math.round(rr),rt:+dm.rt.toFixed(1),rh:Math.round(dm.rh)}}
+function seedDemo(){data=[];alerts=[];demoReset();const now=Date.now();
+  for(let i=239;i>=0;i--){const r=demoReading(new Date(now-i*15000));data.push(r);checkAlerts(r)}}
+
+/* ---------- cloud fetch ---------- */
+async function getJSON(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0};
+const rec=(time,a)=>({time,hr:Math.round(num(a[0])),sp:Math.round(num(a[1])),t:+num(a[2]).toFixed(1),sys:Math.round(num(a[3])),dia:Math.round(num(a[4])),rr:Math.round(num(a[5])),rt:+num(a[6]).toFixed(1),rh:Math.round(num(a[7]))});
+async function pullTS(first){
+  const ch=$('tsChan').value.trim(),key=$('tsRead').value.trim();
+  if(!/^\d+$/.test(ch))throw new Error('Enter your numeric ThingSpeak Channel ID.');
+  const url=`https://api.thingspeak.com/channels/${ch}/feeds.json?results=${first?200:20}`+(key?`&api_key=${encodeURIComponent(key)}`:'');
+  const j=await getJSON(url);if(j===-1||!j.feeds)throw new Error('Channel not found or Read API key needed.');
+  if(j.channel?.name&&first)$('patient').textContent=$('pname').value+' · '+j.channel.name;
+  const rows=j.feeds.map(f=>rec(new Date(f.created_at),[1,2,3,4,5,6,7,8].map(i=>f['field'+i])));
+  const last=data.length?+data[data.length-1].time:0;
+  rows.filter(r=>+r.time>last).forEach(r=>{data.push(r);if(!first)checkAlerts(r)});
+  if(first)data.slice(-40).forEach(checkAlerts);
+}
+async function pullBlynk(){
+  const tok=cleanTok();if(!tok)throw new Error('Enter your Blynk device auth token.');
+  const j=await getJSON(`https://${$('blSrv').value}/external/api/get?token=${encodeURIComponent(tok)}&V0&V1&V2&V3&V4&V5&V6&V7`);
+  const r=rec(new Date(),[0,1,2,3,4,5,6,7].map(i=>j['V'+i]));data.push(r);checkAlerts(r);
+}
+
+/* ---------- helpers ---------- */
+function spark(vals){vals=vals.filter(v=>v>0);if(vals.length<2)return'<svg class="spark"></svg>';const mn=Math.min(...vals),mx=Math.max(...vals),d=mx-mn||1;
+  return`<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline fill="none" stroke="currentColor" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${vals.map((v,i)=>`${(i/(vals.length-1)*100).toFixed(1)},${(28-(v-mn)/d*26).toFixed(1)}`).join(' ')}"/></svg>`}
+function delta(k){const a=data[data.length-1],b=data[data.length-2];if(!a||!b||!a[k]||!b[k])return'No change';const d=+(a[k]-b[k]).toFixed(V[k].d);return d===0?'No change':(d>0?'▲ ':'▼ ')+Math.abs(d)+' since last'}
+const hm=d=>d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+function dur(ms){const m=Math.round(ms/60000);return m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'}
+function stat(k){const c=cfg(),vals=data.map(r=>r[k]).filter(v=>v>0);if(!vals.length)return null;
+  const s=vals.reduce((a,b)=>a+b,0);let mi=0,ma=0;data.forEach((r,i)=>{if(r[k]>0){if(!data[mi][k]||r[k]<data[mi][k])mi=i;if(r[k]>data[ma][k])ma=i}});
+  return{n:vals.length,min:data[mi][k],minT:data[mi].time,max:data[ma][k],maxT:data[ma].time,avg:s/vals.length,tir:vals.filter(v=>V[k].ok(v,c)).length/vals.length*100}}
+
+/* ---------- render: tiles ---------- */
+function tile(name,val,unit,chg,sp,rng,alarm){return`<div class="tile${alarm?' alarm':''}"><span class="lbl">${esc(name)}</span><span class="val${String(val).length>4?' long':''}">${esc(val)}<small>${esc(unit)}</small></span><span class="chg">${esc(alarm?'Out of range':chg)}</span>${sp}<span class="rng">${esc(rng)}</span></div>`}
+function renderTiles(){const c=cfg(),last=data[data.length-1];
+  if(!last){$('tiles').innerHTML='<p class="small">Waiting for the first reading…</p>';$('tiles2').innerHTML='';return}
+  const f=flags(last),tail=data.slice(-30),ts=last.time.toLocaleTimeString();
+  $('tiles').innerHTML=[
+    tile('Heart rate',fmt('hr',last.hr),'bpm',delta('hr'),spark(tail.map(r=>r.hr)),V.hr.rng(c),f.hr),
+    tile('SpO₂',fmt('sp',last.sp),'%',delta('sp'),spark(tail.map(r=>r.sp)),V.sp.rng(c),f.sp),
+    tile('Body temperature',fmt('t',last.t),'°C',delta('t'),spark(tail.map(r=>r.t)),V.t.rng(c),f.t),
+    tile('Blood pressure',last.sys?last.sys+'/'+last.dia:'—','mmHg',delta('sys'),spark(tail.map(r=>r.sys)),V.sys.rng(c)+' systolic',f.sys)].join('');
+  const e=ews(last),scores=tail.map(r=>ews(r).s);
+  $('tiles2').innerHTML=[
+    tile('Respiration rate',fmt('rr',last.rr),'/min',delta('rr'),spark(tail.map(r=>r.rr)),V.rr.rng(c),f.rr),
+    tile('Early warning score',String(e.s),e.lvl+' risk','Peak in last 30: '+Math.max(...scores),spark(scores),'Simplified NEWS2 bands · educational',e.lvl!=='Low'),
+    tile('Room',fmt('rt',last.rt)+' °C',`${fmt('rh',last.rh)}% RH`,delta('rt'),spark(tail.map(r=>r.rt)),'Comfort 18–32 °C, 30–70 % RH',false),
+    tile('Device',String(data.length),'readings',SRCNAME[src],spark([]),'Last update '+ts,false)].join('')}
+
+/* ---------- render: alerts, table, stats ---------- */
+function renderAlerts(){$('alist').innerHTML=alerts.length?alerts.slice(0,12).map(a=>`<li><b>${esc(hm(a.tm))}</b><span>${esc(a.what)} ${esc(a.v)}</span><span>${esc(a.lim)}</span></li>`).join(''):'<li class="none">No alerts. All readings within range.</li>'}
+function renderTable(){const rows=data.slice(-200).reverse();
+  $('tbody').innerHTML=rows.map(r=>{const f=flags(r),td=(k,v)=>`<td class="${f[k]?'bad':''}">${esc(v)}</td>`;
+    return`<tr><td>${esc(r.time.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'}))}</td>${td('hr',fmt('hr',r.hr))}${td('sp',fmt('sp',r.sp))}${td('t',fmt('t',r.t))}${td('sys',r.sys?r.sys+'/'+r.dia:'—')}${td('rr',fmt('rr',r.rr))}<td>${esc(fmt('rt',r.rt)+'° · '+fmt('rh',r.rh)+'%')}</td></tr>`}).join('');
+  $('count').textContent=data.length+' readings logged'}
+function renderStats(){const last=data[data.length-1]||{};
+  $('sbody').innerHTML=VIT.map(v=>{const s=stat(v.k);if(!s)return`<tr><td>${esc(v.name)}</td><td>—</td><td>—</td><td>—</td><td>—</td><td>No data</td></tr>`;
+    const t=Math.round(s.tir);return`<tr><td>${esc(v.name)}</td><td>${esc(fmt(v.k,last[v.k])+' '+v.unit)}</td><td>${esc(fmt(v.k,s.min))}</td><td>${esc(s.avg.toFixed(v.d))}</td><td>${esc(fmt(v.k,s.max))}</td><td><span class="tir${t<90?' low':''}"><i style="width:${Math.max(4,t*.8)}px"></i>${t}%</span></td></tr>`}).join('')}
+
+/* ---------- render: summary ---------- */
+function buildSummary(){
+  if(!data.length)return null;
+  const c=cfg(),first=data[0],last=data[data.length-1],S=Object.fromEntries(VIT.map(v=>[v.k,stat(v.k)]));
+  const flagged={hr:0,sp:0,t:0,sys:0,rr:0};let peak={s:-1};
+  data.forEach(r=>{const f=flags(r);for(const k in flagged)if(f[k])flagged[k]++;const e=ews(r);if(e.s>peak.s)peak={...e,time:r.time}});
+  const totalFlag=data.filter(r=>Object.values(flags(r)).some(Boolean)).length,pct=totalFlag/data.length*100;
+  const now=ews(last),curFlags=Object.entries(flags(last)).filter(([,v])=>v).map(([k])=>V[k].name.toLowerCase());
+  let level,head,why;
+  if(now.lvl==='High'||curFlags.length>=2){level='warn';head='Needs attention now';why=`Latest reading is out of range for ${curFlags.join(' and ')||'several vitals'}, early warning score ${now.s} (${now.lvl.toLowerCase()} risk).`}
+  else if(curFlags.length||now.lvl==='Medium'){level='warn';head='Watch closely';why=`Latest reading: ${curFlags.length?curFlags.join(', ')+' out of range, ':''}early warning score ${now.s} (${now.lvl.toLowerCase()} risk).`}
+  else if(pct>10){level='';head='Stable now, with earlier episodes';why=`All vitals are in range at ${hm(last.time)}, but ${Math.round(pct)}% of readings this session had at least one value out of range.`}
+  else{level='';head='Stable';why=`Vitals stayed within range for ${Math.round(100-pct)}% of readings this session.`}
+  const line=(k,label)=>{const s=S[k];if(!s)return null;const v=V[k];
+    return `${label} averaged ${s.avg.toFixed(v.d)} ${v.unit} (range ${fmt(k,s.min)}–${fmt(k,s.max)}), in range ${Math.round(s.tir)}% of the time.`};
+  const obs=[line('hr','Heart rate'),line('sp','SpO₂'),line('t','Body temperature'),
+    S.sys?`Blood pressure averaged ${Math.round(S.sys.avg)}/${Math.round(S.dia?.avg||0)} mmHg (systolic range ${S.sys.min}–${S.sys.max}), in range ${Math.round(S.sys.tir)}% of the time.`:null,
+    line('rr','Respiration rate'),
+    S.rt?`Room averaged ${S.rt.avg.toFixed(1)} °C and ${S.rh?Math.round(S.rh.avg):'—'}% humidity.`:null].filter(Boolean);
+  const ev=[];
+  if(flagged.hr&&S.hr)ev.push(`${flagged.hr} heart-rate alert readings; highest ${S.hr.max} bpm at ${hm(S.hr.maxT)}.`);
+  if(flagged.sp&&S.sp)ev.push(`${flagged.sp} low-SpO₂ readings; lowest ${S.sp.min}% at ${hm(S.sp.minT)}.`);
+  if(flagged.t&&S.t)ev.push(`${flagged.t} fever readings; highest ${S.t.max.toFixed(1)} °C at ${hm(S.t.maxT)}.`);
+  if(flagged.sys&&S.sys)ev.push(`${flagged.sys} blood-pressure alert readings; highest systolic ${S.sys.max} mmHg at ${hm(S.sys.maxT)}.`);
+  if(flagged.rr&&S.rr)ev.push(`${flagged.rr} respiration alert readings; highest ${S.rr.max} /min at ${hm(S.rr.maxT)}.`);
+  const next=[];
+  if(flagged.sp)next.push('Check probe placement and review the low-SpO₂ episodes with a clinician.');
+  if(flagged.hr)next.push('Compare heart-rate spikes with activity or posture at those times.');
+  if(flagged.sys)next.push('Confirm high blood-pressure readings with a manual cuff measurement.');
+  if(flagged.t)next.push('Repeat the temperature reading and watch the trend over the next hour.');
+  if(!next.length)next.push('Continue routine monitoring at the current interval.');
+  const src2=SRCNAME[src];
+  return{level,head,why,peak,now,pct,totalFlag,
+    kpis:[['Monitoring time',dur(last.time-first.time)],['Readings',data.length],['Readings with alerts',totalFlag],['Time all in range',Math.round(100-pct)+'%'],['Current EWS',now.s+' · '+now.lvl],['Peak EWS',peak.s+' at '+hm(peak.time)]],
+    intro:`${$('pname').value} was monitored for ${dur(last.time-first.time)} from ${hm(first.time)} to ${hm(last.time)} using ${src2}, with ${data.length} readings logged.`,
+    obs,ev,next}}
+function renderSummary(){const s=buildSummary();
+  if(!s){$('verdict').innerHTML='<b>No readings yet</b>The summary appears after the first reading.';$('kpis').innerHTML='';$('sumtext').innerHTML='';return}
+  $('verdict').className='verdict '+s.level;$('verdict').innerHTML=`<b>${esc(s.head)}</b>${esc(s.why)}`;
+  $('kpis').innerHTML=s.kpis.map(([a,b])=>`<div><span>${esc(a)}</span><strong>${esc(b)}</strong></div>`).join('');
+  const ul=a=>'<ul>'+a.map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>';
+  $('sumtext').innerHTML=`<p>${esc(s.intro)}</p><p><b>Findings</b></p>${ul(s.obs)}<p><b>Alert episodes</b></p>${s.ev.length?ul(s.ev):'<p>None. No readings crossed the alert thresholds.</p>'}<p><b>Suggested follow-up</b></p>${ul(s.next)}`}
+function summaryText(){const s=buildSummary();if(!s)return'No readings yet.';
+  return[`REMOTE PATIENT MONITORING — SESSION SUMMARY`,`${s.head}: ${s.why}`,'',s.intro,'',...s.kpis.map(([a,b])=>`${a}: ${b}`),'','Findings:',...s.obs.map(x=>'- '+x),'','Alert episodes:',...(s.ev.length?s.ev.map(x=>'- '+x):['- None']),'','Suggested follow-up:',...s.next.map(x=>'- '+x),'','Educational prototype, not a medical diagnosis.'].join('\n')}
+
+/* ---------- charts ---------- */
+function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+function bandPlugin(lo,hi){return{id:'band',beforeDraw(ch){if(!lo)return;const y=ch.scales.y,a=ch.chartArea;if(!y)return;const ctx=ch.ctx;ctx.save();ctx.fillStyle='rgba(0,168,107,.10)';const t=Math.max(a.top,y.getPixelForValue(hi())),b=Math.min(a.bottom,y.getPixelForValue(lo()));if(b>t)ctx.fillRect(a.left,t,a.right-a.left,b-t);ctx.restore()}}}
+function makeChart(id,series,lo,hi,yMin,yMax){
+  if(!window.Chart)return null;
+  const ch=new Chart($(id),{type:'line',data:{labels:[],datasets:series.map(s=>({label:s.label,data:[],borderColor:s.color,backgroundColor:s.color,borderWidth:2,pointRadius:0,pointHoverRadius:4,tension:.3,spanGaps:true}))},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:false}},
+      scales:{x:{ticks:{maxTicksLimit:6,color:css('--mute')},grid:{display:false}},y:{suggestedMin:yMin,suggestedMax:yMax,ticks:{color:css('--mute')},grid:{color:css('--line')}}}},
+    plugins:[bandPlugin(lo,hi)]});ch.$keys=series.map(s=>s.k);return ch}
+function initCharts(){const c=()=>cfg();
+  charts.hr=makeChart('cHR',[{k:'hr',label:'HR',color:'#00a86b'}],()=>c().hrLo,()=>c().hrHi,40,140);
+  charts.sp=makeChart('cSpO2',[{k:'sp',label:'SpO₂',color:'#2e6f8e'}],()=>c().spLo,()=>100,85,100);
+  charts.t=makeChart('cTemp',[{k:'t',label:'Temp',color:'#e0457b'}],()=>35,()=>c().tHi,35,39.5);
+  charts.bp=makeChart('cBP',[{k:'sys',label:'Systolic',color:'#c8102e'},{k:'dia',label:'Diastolic',color:'#7a5af8'}],()=>c().sysLo,()=>c().sysHi,50,170);
+  charts.rr=makeChart('cRR',[{k:'rr',label:'Resp.',color:'#0f766e'}],()=>c().rrLo,()=>c().rrHi,6,30);
+  charts.env=makeChart('cEnv',[{k:'rt',label:'Room °C',color:'#d97706'},{k:'rh',label:'Humidity %',color:'#0891b2'}],null,null,0,100)}
+function renderCharts(){const rows=data.slice(-win),lab=rows.map(r=>hm(r.time));
+  for(const ch of Object.values(charts)){if(!ch)continue;ch.data.labels=lab;ch.$keys.forEach((k,i)=>ch.data.datasets[i].data=rows.map(r=>r[k]||null));ch.update()}}
+
+function render(){data=data.slice(-1000);renderTiles();renderAlerts();renderTable();renderStats();renderCharts();renderSummary()}
+
+/* ---------- loop ---------- */
+async function tick(first){
+  try{
+    if(src==='demo'){const r=demoReading(new Date());data.push(r);checkAlerts(r);status('Demo · live simulation','on')}
+    else if(src==='ts'){await pullTS(first);status('ThingSpeak · updated '+new Date().toLocaleTimeString(),'on');note('')}
+    else{await pullBlynk();status('Blynk · updated '+new Date().toLocaleTimeString(),'on');note('')}
+    render();
+  }catch(e){
+    const blocked=e instanceof TypeError;
+    status(blocked?'Cannot reach cloud':'Connection error','err');
+    note(blocked?'The browser could not reach the cloud API. Inside the Claude viewer automatic polling is blocked: use the buttons in “Use ThingSpeak and Blynk directly” to open and load your data, or open your hosted copy of this page (see Set up and deploy). Elsewhere, check your internet connection.':e.message,true);
+  }}
+function start(){
+  clearInterval(timer);const c=cfg();src=c.src;
+  $('patient').textContent=$('pname').value;
+  $('demoNote').hidden=src!=='demo';
+  if(src==='demo'){seedDemo();render();timer=setInterval(()=>tick(),3000)}
+  else{data=[];alerts=[];render();status('Connecting…');tick(true);timer=setInterval(()=>tick(),c.every*1000)}}
+
+/* ---------- direct ThingSpeak / Blynk access ---------- */
+function cleanTok(){const el=$('blTok');let v=el.value;const m=v.match(/BLYNK_AUTH_TOKEN\s*"([^"]+)"/);if(m)v=m[1];v=v.replace(/["'\s]/g,'');if(v!==el.value)el.value=v;return v}
+function dnote(txt,err){const m=$('dmsg');m.hidden=!txt;m.textContent=txt||'';m.className='msg'+(err?' err':'')}
+function setLink(id,url){const a=$(id);if(url){a.href=url;a.removeAttribute('aria-disabled');a.removeAttribute('tabindex')}else{a.removeAttribute('href');a.setAttribute('aria-disabled','true');a.setAttribute('tabindex','-1')}}
+const testVals=()=>[0,1,2,3,4,5,6,7].map(i=>encodeURIComponent($('tv'+i).value||0));
+function updLinks(){
+  const ch=$('tsChan').value.trim(),rk=$('tsRead').value.trim(),wk=$('tsWrite').value.trim(),tok=cleanTok(),srv=$('blSrv').value;
+  const okCh=/^\d+$/.test(ch),q=rk?'&api_key='+encodeURIComponent(rk):'',tv=testVals();
+  setLink('lTsOpen',okCh?`https://thingspeak.mathworks.com/channels/${ch}`:'');
+  setLink('lTsJson',okCh?`https://api.thingspeak.com/channels/${ch}/feeds.json?results=20${q}`:'');
+  setLink('lTsCsv',okCh?`https://api.thingspeak.com/channels/${ch}/feeds.csv?results=8000${q}`:'');
+  setLink('lTsSend',wk?`https://api.thingspeak.com/update?api_key=${encodeURIComponent(wk)}&`+tv.map((v,i)=>`field${i+1}=${v}`).join('&'):'');
+  setLink('lBlGet',tok?`https://${srv}/external/api/get?token=${encodeURIComponent(tok)}&V0&V1&V2&V3&V4&V5&V6&V7`:'');
+  setLink('lBlSend',tok?`https://${srv}/external/api/batch/update?token=${encodeURIComponent(tok)}&`+tv.map((v,i)=>`V${i}=${v}`).join('&'):'');
+}
+function parseTime(s){s=String(s).trim().replace(/^"|"$/g,'');
+  if(/^\d{11,}$/.test(s))return new Date(+s);
+  if(/^\d{9,10}$/.test(s))return new Date(s*1000);
+  s=s.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC$/,'$1T$2Z').replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ?([+-]\d\d):?(\d\d)$/,'$1T$2$3:$4');
+  const d=new Date(s);return isNaN(d)?null:d}
+const COLS=[['time',/created_at|timestamp|^time|date/],['hr',/field1|heart|^hr|pulse|bpm|^v0$/],['sp',/field2|spo2|spo₂|oxygen|^v1$/],['t',/field3|body|^temp|^v2$/],['sys',/field4|systolic|^sys|^v3$/],['dia',/field5|diastolic|^dia|^v4$/],['rr',/field6|resp|^rr|^v5$/],['rt',/field7|room|^v6$/],['rh',/field8|humid|^v7$/]];
+function parseCSV(text){
+  const lines=text.replace(/\r/g,'').split('\n').filter(l=>l.trim());if(lines.length<2)throw new Error('The CSV file has no data rows.');
+  const split=l=>l.match(/("([^"]|"")*"|[^,]*)(,|$)/g).slice(0,-1).map(c=>c.replace(/,$/,'').replace(/^"|"$/g,'').replace(/""/g,'"').trim());
+  const head=split(lines[0]).map(h=>h.toLowerCase()),idx={};
+  head.forEach((h,i)=>{for(const[k,re]of COLS)if(!(k in idx)&&re.test(h)){idx[k]=i;break}});
+  if(!('time' in idx))throw new Error('No time column found (expected created_at, time or timestamp).');
+  if(Object.keys(idx).length<2)throw new Error('No reading columns recognised. Use field1–field8, V0–V7 or names like heart rate, SpO2, temp.');
+  const keys=['hr','sp','t','sys','dia','rr','rt','rh'];
+  return lines.slice(1).map(l=>{const c=split(l),tm=parseTime(c[idx.time]);if(!tm)return null;return rec(tm,keys.map(k=>k in idx?c[idx[k]]:0))}).filter(Boolean)}
+function parseJSONFile(text){const j=JSON.parse(text);
+  if(Array.isArray(j?.feeds))return j.feeds.map(f=>rec(new Date(String(f.created_at).replace(/^(\S+) (\S+) UTC$/,'$1T$2Z')),[1,2,3,4,5,6,7,8].map(i=>f['field'+i])));
+  if(j&&('V0' in j||'v0' in j))return[rec(new Date(),[0,1,2,3,4,5,6,7].map(i=>j['V'+i]??j['v'+i]))];
+  throw new Error('This JSON is not a ThingSpeak feed or a Blynk “get” response.')}
+function useRows(rows,label,mode){
+  rows=rows.filter(r=>r.time&&!isNaN(r.time)).sort((a,b)=>a.time-b.time);
+  if(!rows.length)throw new Error('No readings found in that file.');
+  clearInterval(timer);timer=null;src=mode;data=rows.slice(-1000);alerts=[];data.forEach(checkAlerts);
+  $('demoNote').hidden=true;$('patient').textContent=$('pname').value;
+  render();status(label,'on');note('');
+  dnote(`Loaded ${rows.length} readings from ${rows[0].time.toLocaleString()} to ${rows[rows.length-1].time.toLocaleString()}. Charts, statistics and the summary now show this data.`)}
+async function loadFile(inp,label){const f=inp.files?.[0];if(!f)return;
+  try{const text=await f.text();const rows=/\.json$/i.test(f.name)||/^\s*[\[{]/.test(text)?parseJSONFile(text):parseCSV(text);useRows(rows,label+' · '+f.name,'import');$('vitals').scrollIntoView({behavior:'smooth'})}
+  catch(e){dnote('Could not read that file: '+e.message,true)}finally{inp.value=''}}
+$('tsFile').addEventListener('change',e=>loadFile(e.target,'ThingSpeak file'));
+$('blFile').addEventListener('change',e=>loadFile(e.target,'Blynk file'));
+$('blAdd').addEventListener('click',()=>{
+  try{const rows=parseJSONFile($('blPaste').value.trim());
+    if(src!=='manual'){data=[];alerts=[]}
+    clearInterval(timer);timer=null;src='manual';data.push(rows[0]);checkAlerts(rows[0]);
+    $('demoNote').hidden=true;render();status('Blynk · '+data.length+' pasted reading'+(data.length>1?'s':''),'on');
+    $('blPaste').value='';dnote('Reading added. Press “Get latest values” again later and paste to build up a history.')}
+  catch(e){dnote('Could not read that: paste the whole text the “Get latest values” tab shows, starting with {.',true)}});
+const PRE={normal:[78,97,36.8,121,79,16,27.4,61],bad:[132,89,38.6,158,98,26,29.5,72]};
+for(const[id,k]of[['tvNormal','normal'],['tvBad','bad']])$(id).addEventListener('click',()=>{PRE[k].forEach((v,i)=>$('tv'+i).value=v);updLinks()});
+['tsChan','tsRead','tsWrite','blTok','blSrv',...[0,1,2,3,4,5,6,7].map(i=>'tv'+i)].forEach(k=>$(k).addEventListener('input',updLinks));
+$('blSrv').addEventListener('change',updLinks);
+
+/* ---------- events ---------- */
+$('cfg').addEventListener('submit',e=>{e.preventDefault();saveCfg();start();$('vitals').scrollIntoView({behavior:'smooth'})});
+['hrLo','hrHi','spLo','tHi','sysLo','sysHi','rrLo','rrHi'].forEach(k=>$(k).addEventListener('change',()=>{saveCfg();render()}));
+$('win').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;win=+b.dataset.n;[...$('win').children].forEach(x=>x.setAttribute('aria-pressed',x===b));renderCharts()});
+async function copy(text,msgId){try{await navigator.clipboard.writeText(text);$(msgId).textContent='Copied.'}catch(e){$(msgId).textContent='Copy was blocked. Select the text and copy it manually.'}setTimeout(()=>$(msgId).textContent='',3000)}
+$('copyCsv').addEventListener('click',()=>copy('timestamp,heart_rate_bpm,spo2_pct,body_temp_c,systolic_mmhg,diastolic_mmhg,resp_rate,room_temp_c,humidity_pct\n'+data.map(r=>[r.time.toISOString(),r.hr,r.sp,r.t,r.sys,r.dia,r.rr,r.rt,r.rh].join(',')).join('\n'),'copyMsg'));
+$('copyFw').addEventListener('click',()=>copy($('fw').textContent,'fwMsg'));
+$('copySum').addEventListener('click',()=>copy(summaryText(),'sumMsg'));
+
+loadCfg();initCharts();updLinks();start();
+}
+</script>
+</body>
+</html>
